@@ -1,0 +1,20 @@
+# build artifacts
+/build/
+/altzin-coin
+*.o
+*.a
+*.so
+*.d
+
+# test binaries
+/tests/test_sha256
+/tests/test_json
+/tests/test_util
+
+# python
+__pycache__/
+*.pyc
+
+# editors / OS
+.DS_Store
+*.swp
