@@ -94,6 +94,32 @@ make ARCH=portable                                    # 纯可移植 C
 > 本机验证：x86、x64、ARMv7、ARMv8、ARMv9 的测试均在 qemu-user 下通过，
 > 并分别落到 `sha-ni`、`armv7-sha2`、`armv8-sha2`、`armv9-sha2` 后端。
 
+### 预编译发行版（GitHub Releases）
+
+推送 `v*` 标签（或在 Actions 页面手动运行 `Release` 工作流）后，GitHub Actions 会用 5 个矩阵 job
+交叉编译出全部架构的二进制并发布到仓库的 **Releases** 页面：
+
+| 资产 | 架构 | 构建方式 |
+| --- | --- | --- |
+| `altzin-coin-<ver>-x64-linux.tar.gz` | x86_64 | 原生 gcc + libcurl |
+| `altzin-coin-<ver>-x86-linux.tar.gz` | x86 (i386) | `gcc-i686-linux-gnu` + `libcurl4-openssl-dev:i386` |
+| `altzin-coin-<ver>-armv7-linux-gnueabihf.tar.gz` | ARMv7 硬浮点 | `arm-linux-gnueabihf-gcc` + `libcurl4-openssl-dev:armhf` |
+| `altzin-coin-<ver>-armv8-linux-aarch64.tar.gz` | ARMv8-A | `aarch64-linux-gnu-gcc` + `libcurl4-openssl-dev:arm64` |
+| `altzin-coin-<ver>-armv9-linux-aarch64.tar.gz` | ARMv9-A | 同上，`-march=armv9-a+crypto` |
+| `SHA256SUMS.txt` | — | 以上压缩包的 SHA-256 校验和 |
+
+每个压缩包里是 `altzin-coin` 可执行文件 + `README.md` + `LICENSE`；每个矩阵 job 构建后都会用
+qemu-user 对产物跑 `--version`/`--help` 冒烟测试。二进制动态链接系统的 `libcurl`
+（Debian/Ubuntu：`sudo apt-get install libcurl4`），运行时自动选择当前 CPU 的 SHA-256 后端。
+
+发版方法（先确保 `include/coin.h` 的 `ALTZIN_VERSION` 与标签一致，工作流会校验）：
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+# 或者不建标签，直接手动触发：gh workflow run Release -f tag=v1.0.0
+```
+
 ## 使用
 
 ### 一次性命令
@@ -323,7 +349,9 @@ altzin-coin/
 │   ├── config.c              配置文件与凭证存储
 │   └── util.c                POSIX 工具函数
 ├── tests/                    单元测试、mock 服务器、集成与跨架构测试
-└── .github/workflows/ci.yml  GitHub Actions：本机构建测试 + 交叉架构测试
+└── .github/workflows/
+    ├── ci.yml                GitHub Actions：本机构建测试 + 交叉架构测试
+    └── release.yml           GitHub Actions：五架构交叉构建并发布 GitHub Release
 ```
 
 ## 安全提示

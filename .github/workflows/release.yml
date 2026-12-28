@@ -1,0 +1,199 @@
+name: Release
+
+# 触发方式：
+#   1. 推送形如 v1.0.0 的标签：自动构建并发布 Release
+#   2. 在 Actions 页面手动运行（workflow_dispatch），填写要发布的标签
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的版本标签（必须以 v 开头，如 v1.0.0）"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x64-linux
+            arch: x64
+            cc: ""
+            foreign_archs: ""
+            apt_pkgs: "libcurl4-openssl-dev"
+            cflags: ""
+            ldflags: ""
+            qemu: ""
+          - label: x86-linux
+            arch: x86
+            cc: "i686-linux-gnu-gcc"
+            foreign_archs: "i386"
+            apt_pkgs: "gcc-i686-linux-gnu libcurl4-openssl-dev:i386 qemu-user"
+            cflags: "-I/usr/include/i386-linux-gnu"
+            ldflags: "-L/usr/lib/i386-linux-gnu"
+            qemu: "qemu-i386 -cpu max -L /"
+          - label: armv7-linux-gnueabihf
+            arch: armv7
+            cc: "arm-linux-gnueabihf-gcc"
+            foreign_archs: "armhf"
+            apt_pkgs: "gcc-arm-linux-gnueabihf libcurl4-openssl-dev:armhf qemu-user"
+            cflags: "-I/usr/include/arm-linux-gnueabihf"
+            ldflags: "-L/usr/lib/arm-linux-gnueabihf"
+            qemu: "qemu-arm -cpu max -L /"
+          - label: armv8-linux-aarch64
+            arch: armv8
+            cc: "aarch64-linux-gnu-gcc"
+            foreign_archs: "arm64"
+            apt_pkgs: "gcc-aarch64-linux-gnu libcurl4-openssl-dev:arm64 qemu-user"
+            cflags: "-I/usr/include/aarch64-linux-gnu"
+            ldflags: "-L/usr/lib/aarch64-linux-gnu"
+            qemu: "qemu-aarch64 -cpu max -L /"
+          - label: armv9-linux-aarch64
+            arch: armv9
+            cc: "aarch64-linux-gnu-gcc"
+            foreign_archs: "arm64"
+            apt_pkgs: "gcc-aarch64-linux-gnu libcurl4-openssl-dev:arm64 qemu-user"
+            cflags: "-I/usr/include/aarch64-linux-gnu"
+            ldflags: "-L/usr/lib/aarch64-linux-gnu"
+            qemu: "qemu-aarch64 -cpu max -L /"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 计算版本标签
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.tag }}"
+          else
+            RAW="$GITHUB_REF_NAME"
+          fi
+          case "$RAW" in
+            v[0-9]*) ;;
+            *) echo "::error::标签必须以 v 开头（如 v1.0.0），收到: $RAW"; exit 1;;
+          esac
+          echo "tag=$RAW" >> "$GITHUB_OUTPUT"
+          echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - name: 校验版本号与源码一致
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          grep -q "#define ALTZIN_VERSION \"$VER\"" include/coin.h \
+            || { echo "::error::include/coin.h 的 ALTZIN_VERSION 与标签 $VER 不一致，请先同步版本号"; exit 1; }
+
+      - name: 配置多架构 apt 源
+        if: matrix.foreign_archs != ''
+        run: |
+          set -eux
+          . /etc/os-release
+          CODENAME="${VERSION_CODENAME:-noble}"
+          for a in ${{ matrix.foreign_archs }}; do
+            sudo dpkg --add-architecture "$a"
+            case "$a" in
+              arm64|armhf|armel|ppc64el|s390x|riscv64)
+                # 这些架构在 ports.ubuntu.com，主 archive 源只保留 amd64 以免拉不存在的索引
+                for f in /etc/apt/sources.list.d/*.sources; do
+                  sudo sed -i 's/^Components:/Architectures: amd64\nComponents:/' "$f"
+                done
+                echo "deb [arch=$a] http://ports.ubuntu.com/ubuntu-ports $CODENAME main universe" | sudo tee /etc/apt/sources.list.d/ports-$a.list
+                echo "deb [arch=$a] http://ports.ubuntu.com/ubuntu-ports $CODENAME-updates main universe" | sudo tee -a /etc/apt/sources.list.d/ports-$a.list
+                echo "deb [arch=$a] http://ports.ubuntu.com/ubuntu-ports $CODENAME-security main universe" | sudo tee -a /etc/apt/sources.list.d/ports-$a.list
+                ;;
+            esac
+          done
+
+      - name: 安装依赖
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.apt_pkgs }}
+
+      - name: 构建
+        run: |
+          set -eux
+          ARGS=(ARCH=${{ matrix.arch }} -j"$(nproc)")
+          if [ -n "${{ matrix.cc }}" ]; then ARGS+=(CC=${{ matrix.cc }}); fi
+          if [ -n "${{ matrix.cflags }}" ]; then ARGS+=(CFLAGS="-O3 -g ${{ matrix.cflags }}"); fi
+          if [ -n "${{ matrix.ldflags }}" ]; then ARGS+=(LDFLAGS="${{ matrix.ldflags }}"); fi
+          make "${ARGS[@]}"
+          ls -l altzin-coin
+
+      - name: 冒烟测试
+        run: |
+          set -eux
+          RUN="${{ matrix.qemu }}"
+          if [ -n "$RUN" ]; then
+            $RUN ./altzin-coin --version
+            $RUN ./altzin-coin --help | head -3
+          else
+            ./altzin-coin --version
+            ./altzin-coin --help | head -3
+          fi
+
+      - name: 打包
+        run: |
+          set -eux
+          NAME="altzin-coin-${{ steps.ver.outputs.version }}-${{ matrix.label }}"
+          mkdir -p "dist/$NAME"
+          cp altzin-coin README.md LICENSE "dist/$NAME/"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: altzin-coin-${{ matrix.label }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: 发布 GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 计算版本标签
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.tag }}"
+          else
+            RAW="$GITHUB_REF_NAME"
+          fi
+          case "$RAW" in
+            v[0-9]*) ;;
+            *) echo "::error::标签必须以 v 开头（如 v1.0.0），收到: $RAW"; exit 1;;
+          esac
+          echo "tag=$RAW" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 生成校验和
+        run: |
+          set -eux
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 创建或更新 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -eux
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "altzin-coin $TAG" --generate-notes
+          fi
