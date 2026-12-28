@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev \
+            gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-i686-linux-gnu gcc-x86-64-linux-gnu \
+            qemu-user python3
+
+      - name: Build (native architecture)
+        run: make
+
+      - name: Unit tests + integration tests (mock server)
+        run: make test
+
+      - name: Cross-architecture SHA-256 tests (qemu-user)
+        run: make check-cross
+
+  build-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+      - name: Build portable-only variant
+        run: make ARCH=portable && ./altzin-coin --version
