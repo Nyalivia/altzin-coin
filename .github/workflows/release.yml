@@ -24,46 +24,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 原生编译（runner 本身就是 x86_64）
           - label: x64-linux
             arch: x64
+            runner_kind: native
             cc: ""
             foreign_archs: ""
             apt_pkgs: "libcurl4-openssl-dev"
             cflags: ""
             ldflags: ""
             qemu: ""
+          # 交叉编译（i686-linux-gnu-gcc + i386 的 libcurl）
           - label: x86-linux
             arch: x86
+            runner_kind: cross
             cc: "i686-linux-gnu-gcc"
             foreign_archs: "i386"
-            apt_pkgs: "gcc-i686-linux-gnu libcurl4-openssl-dev:i386 qemu-user"
+            apt_pkgs: "gcc-i686-linux-gnu libc6-dev-i386-cross libcurl4-openssl-dev:i386 qemu-user"
             cflags: "-I/usr/include/i386-linux-gnu"
             ldflags: "-L/usr/lib/i386-linux-gnu"
             qemu: "qemu-i386 -cpu max -L /"
+          # 在 qemu 模拟的目标架构 Ubuntu 24.04 容器里原生编译：
+          # 容器内 apt 完全自洽，避开跨架构 multiarch 包的版本同步问题
           - label: armv7-linux-gnueabihf
             arch: armv7
-            cc: "arm-linux-gnueabihf-gcc"
-            foreign_archs: "armhf"
-            apt_pkgs: "gcc-arm-linux-gnueabihf libcurl4-openssl-dev:armhf qemu-user"
-            cflags: "-I/usr/include/arm-linux-gnueabihf"
-            ldflags: "-L/usr/lib/arm-linux-gnueabihf"
-            qemu: "qemu-arm -cpu max -L /"
+            runner_kind: container
+            platform: linux/arm/v7
           - label: armv8-linux-aarch64
             arch: armv8
-            cc: "aarch64-linux-gnu-gcc"
-            foreign_archs: "arm64"
-            apt_pkgs: "gcc-aarch64-linux-gnu libcurl4-openssl-dev:arm64 qemu-user"
-            cflags: "-I/usr/include/aarch64-linux-gnu"
-            ldflags: "-L/usr/lib/aarch64-linux-gnu"
-            qemu: "qemu-aarch64 -cpu max -L /"
+            runner_kind: container
+            platform: linux/arm64
           - label: armv9-linux-aarch64
             arch: armv9
-            cc: "aarch64-linux-gnu-gcc"
-            foreign_archs: "arm64"
-            apt_pkgs: "gcc-aarch64-linux-gnu libcurl4-openssl-dev:arm64 qemu-user"
-            cflags: "-I/usr/include/aarch64-linux-gnu"
-            ldflags: "-L/usr/lib/aarch64-linux-gnu"
-            qemu: "qemu-aarch64 -cpu max -L /"
+            runner_kind: container
+            platform: linux/arm64
 
     steps:
       - uses: actions/checkout@v5
@@ -89,34 +83,21 @@ jobs:
           grep -q "#define ALTZIN_VERSION \"$VER\"" include/coin.h \
             || { echo "::error::include/coin.h 的 ALTZIN_VERSION 与标签 $VER 不一致，请先同步版本号"; exit 1; }
 
-      - name: 配置多架构 apt 源
-        if: matrix.foreign_archs != ''
+      - name: 添加外来架构（交叉编译用）
+        if: matrix.runner_kind == 'cross' && matrix.foreign_archs != ''
         run: |
           set -eux
-          . /etc/os-release
-          CODENAME="${VERSION_CODENAME:-noble}"
-          for a in ${{ matrix.foreign_archs }}; do
-            sudo dpkg --add-architecture "$a"
-            case "$a" in
-              arm64|armhf|armel|ppc64el|s390x|riscv64)
-                # 这些架构在 ports.ubuntu.com，主 archive 源只保留 amd64 以免拉不存在的索引
-                for f in /etc/apt/sources.list.d/*.sources; do
-                  sudo sed -i 's/^Components:/Architectures: amd64\nComponents:/' "$f"
-                done
-                echo "deb [arch=$a] http://ports.ubuntu.com/ubuntu-ports $CODENAME main universe" | sudo tee /etc/apt/sources.list.d/ports-$a.list
-                echo "deb [arch=$a] http://ports.ubuntu.com/ubuntu-ports $CODENAME-updates main universe" | sudo tee -a /etc/apt/sources.list.d/ports-$a.list
-                echo "deb [arch=$a] http://ports.ubuntu.com/ubuntu-ports $CODENAME-security main universe" | sudo tee -a /etc/apt/sources.list.d/ports-$a.list
-                ;;
-            esac
-          done
+          for a in ${{ matrix.foreign_archs }}; do sudo dpkg --add-architecture "$a"; done
 
-      - name: 安装依赖
+      - name: 安装依赖（原生 / 交叉）
+        if: matrix.runner_kind != 'container'
         run: |
           set -eux
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ${{ matrix.apt_pkgs }}
 
-      - name: 构建
+      - name: 构建（原生 / 交叉）
+        if: matrix.runner_kind != 'container'
         run: |
           set -eux
           ARGS=(ARCH=${{ matrix.arch }} -j"$(nproc)")
@@ -126,7 +107,8 @@ jobs:
           make "${ARGS[@]}"
           ls -l altzin-coin
 
-      - name: 冒烟测试
+      - name: 冒烟测试（原生 / qemu）
+        if: matrix.runner_kind != 'container'
         run: |
           set -eux
           RUN="${{ matrix.qemu }}"
@@ -137,6 +119,28 @@ jobs:
             ./altzin-coin --version
             ./altzin-coin --help | head -3
           fi
+
+      - name: 安装 QEMU binfmt（容器跨架构模拟）
+        if: matrix.runner_kind == 'container'
+        uses: docker/setup-qemu-action@v3
+
+      - name: 在目标架构 Ubuntu 24.04 容器内构建并冒烟测试
+        if: matrix.runner_kind == 'container'
+        run: |
+          set -eux
+          docker run --rm \
+            --platform "${{ matrix.platform }}" \
+            -v "$PWD":/src -w /src \
+            -e DEBIAN_FRONTEND=noninteractive \
+            ubuntu:24.04 bash -euxc '
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential libcurl4-openssl-dev ca-certificates
+              make ARCH=${{ matrix.arch }} -j"$(nproc)"
+              ./altzin-coin --version
+              ./altzin-coin --help | head -3
+            '
+          # 容器内以 root 编译，把产物交还给 runner 用户以便后续打包
+          sudo chown -R "$(id -u):$(id -g)" build altzin-coin
 
       - name: 打包
         run: |

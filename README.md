@@ -103,13 +103,13 @@ make ARCH=portable                                    # 纯可移植 C
 | --- | --- | --- |
 | `altzin-coin-<ver>-x64-linux.tar.gz` | x86_64 | 原生 gcc + libcurl |
 | `altzin-coin-<ver>-x86-linux.tar.gz` | x86 (i386) | `gcc-i686-linux-gnu` + `libcurl4-openssl-dev:i386` |
-| `altzin-coin-<ver>-armv7-linux-gnueabihf.tar.gz` | ARMv7 硬浮点 | `arm-linux-gnueabihf-gcc` + `libcurl4-openssl-dev:armhf` |
-| `altzin-coin-<ver>-armv8-linux-aarch64.tar.gz` | ARMv8-A | `aarch64-linux-gnu-gcc` + `libcurl4-openssl-dev:arm64` |
-| `altzin-coin-<ver>-armv9-linux-aarch64.tar.gz` | ARMv9-A | 同上，`-march=armv9-a+crypto` |
+| `altzin-coin-<ver>-armv7-linux-gnueabihf.tar.gz` | ARMv7 硬浮点 | qemu 模拟的 `ubuntu:24.04` arm/v7 容器内原生编译 |
+| `altzin-coin-<ver>-armv8-linux-aarch64.tar.gz` | ARMv8-A | qemu 模拟的 `ubuntu:24.04` arm64 容器内原生编译 |
+| `altzin-coin-<ver>-armv9-linux-aarch64.tar.gz` | ARMv9-A | 同上，`ARCH=armv9`（`-march=armv9-a+crypto`） |
 | `SHA256SUMS.txt` | — | 以上压缩包的 SHA-256 校验和 |
 
-每个压缩包里是 `altzin-coin` 可执行文件 + `README.md` + `LICENSE`；每个矩阵 job 构建后都会用
-qemu-user 对产物跑 `--version`/`--help` 冒烟测试。二进制动态链接系统的 `libcurl`
+每个压缩包里是 `altzin-coin` 可执行文件 + `README.md` + `LICENSE`；每个矩阵 job 构建后都会对产物
+跑 `--version`/`--help` 冒烟测试（x86 用 qemu-i386，ARM 三个架构在容器里直接执行）。二进制动态链接系统的 `libcurl`
 （Debian/Ubuntu：`sudo apt-get install libcurl4`），运行时自动选择当前 CPU 的 SHA-256 后端。
 
 发版方法（先确保 `include/coin.h` 的 `ALTZIN_VERSION` 与标签一致，工作流会校验）：
