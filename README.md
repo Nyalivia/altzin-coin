@@ -327,6 +327,18 @@ altzin-coin/
 - 重要账户建议用 `-c/--credential` 或环境变量临时传入，而不是落盘。
 - 客户端只访问 `--url` 指定的 HTTPS 地址，默认校验证书；不会发送凭证到其他主机。
 
+## 致谢与来源
+
+- SHA-NI 后端（`src/sha256_x86.c`）的轮函数序列改写自 Jeffrey Walton 的
+  [SHA-Intrinsics](https://github.com/noloader/SHA-Intrinsics)（公有领域，源自 Intel/miTLS 的示例代码）。
+- ARM 加密扩展后端（`src/sha256_arm_neon.c`）按 ARM 官方 intrinsic 文档
+  （`vsha256hq_u32`、`vsha256h2q_u32`、`vsha256su0q_u32`、`vsha256su1q_u32`）给出的消息调度顺序编写。
+- 其余代码（协议客户端、挖矿循环、JSON 解析、HTTP 封装、CLI、测试）均为本项目原创。
+- 本项目是 altzin.com 网页工具的第三方客户端，与 altzin.com 无隶属关系。
+
 ## 许可
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Nyalivia
+
+可自由使用、修改、分发与商用，只需保留版权声明与许可声明；软件按“原样”提供，不附带任何担保。
+欢迎提交 Issue / Pull Request，贡献的代码默认以 MIT 协议合入。
