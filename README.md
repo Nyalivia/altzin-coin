@@ -96,8 +96,8 @@ make ARCH=portable                                    # 纯可移植 C
 
 ### 预编译发行版（GitHub Releases）
 
-推送 `v*` 标签（或在 Actions 页面手动运行 `Release` 工作流）后，GitHub Actions 会用 5 个矩阵 job
-交叉编译出全部架构的二进制并发布到仓库的 **Releases** 页面：
+在 Actions 页面手动运行 `Release` 工作流（或 `gh workflow run Release -f tag=v1.0.0`）后，GitHub Actions 会用 5 个矩阵 job
+交叉编译出全部架构的二进制并发布到仓库的 **Releases** 页面（工作流只在手动触发时运行，推送分支/标签不会自动构建）：
 
 | 资产 | 架构 | 构建方式 |
 | --- | --- | --- |
@@ -115,9 +115,8 @@ make ARCH=portable                                    # 纯可移植 C
 发版方法（先确保 `include/coin.h` 的 `ALTZIN_VERSION` 与标签一致，工作流会校验）：
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
-# 或者不建标签，直接手动触发：gh workflow run Release -f tag=v1.0.0
+# 仅在 Actions 页面手动触发：Actions → Release → Run workflow，或：
+gh workflow run Release -f tag=v1.0.0
 ```
 
 ## 使用
